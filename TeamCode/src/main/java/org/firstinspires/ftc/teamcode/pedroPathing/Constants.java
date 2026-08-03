@@ -41,8 +41,8 @@ public class Constants {
             .xVelocity(78.5410613)
             .yVelocity(50.651289);
     public static PinpointConstants localizerConstants = new PinpointConstants()
-            .forwardPodY(-1.29)
-            .strafePodX(6.41)
+            .forwardPodY(2.1)
+            .strafePodX(-3.9)
             .distanceUnit(DistanceUnit.INCH)
             .hardwareMapName("pinpoint")
             .encoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD)
