@@ -15,6 +15,7 @@ import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
+import org.firstinspires.ftc.teamcode.subSystems.Turretss;
 import org.firstinspires.ftc.teamcode.utils.CombinedServo;
 
 @Configurable
@@ -28,17 +29,19 @@ public class blue_auto extends OpMode {
     DcMotorEx shooterL; // 6000 rpm
     DcMotorEx shooterR; // 6000 rpm
     DcMotorEx intake; // 1150 rpm
-    // servos
+    // servos / subsystems
     Servo stopper; // 1x axon max
     CombinedServo hood; // 2x axon mini
     Servo led; // 2x gobilda led lights RGB
-    CombinedServo turret; // 2x axon mini
+
+    // Turret Subsystem reference
+    private final Turretss turret = new Turretss();
 
     // positions
     double stopperCpos = 0.45;
     double hoodCpos = 0;
     double ledCpos = 0.611;
-    double turretTpos = 0;
+    double turretTpos = 0; // Tracks target turret angle in degrees
     int shooterVelo = 0;
     boolean timerReset = false;
 
@@ -48,21 +51,21 @@ public class blue_auto extends OpMode {
     int SHOOTING_FIRST_ANGLE = 5;
     int SHOOTING_SECOND_ANGLE = 15;
     int SHOOTING_FIRST_VELOCITY = 1850;
-    int SHOOTING_SECOND_VELOCITY = 2050;
+    int SHOOTING_SECOND_VELOCITY = 2030;
     double HOOD_FIRST = 0;
-    double HOOD_SECOND = 0.25;
+    double HOOD_SECOND = 0.28;
     DigitalChannel beams;
     private int pathState;
     public static final Pose startPose = new Pose(18.8, 121.6, Math.toRadians(140));
     public static final Pose shoot1Pose = new Pose(59, 88.7, Math.toRadians(140));
-    public static final Pose intakeClosePose = new Pose(15, 87, Math.toRadians(180));
+    public static final Pose intakeClosePose = new Pose(18, 87, Math.toRadians(180));
     public static final Pose shooting2Pose = new Pose(68, 79, Math.toRadians(140));
-    public static final Pose intakeMidPose = new Pose(7.5, 61, Math.toRadians(180));
+    public static final Pose intakeMidPose = new Pose(9.5, 61, Math.toRadians(180));
     public static final Pose intakeMidControlPose = new Pose(50.6, 54.6);
     public static final Pose shoot3Pose = new Pose(68, 79, Math.toRadians(140));
     public static final Pose shoot3ControlPose = new Pose(46.3, 62.4);
 
-    public static final Pose lastIntakePose = new Pose(8.3, 37, Math.toRadians(180));
+    public static final Pose lastIntakePose = new Pose(10.3, 37, Math.toRadians(180));
     public static final Pose lastIntakeControlPose = new Pose(71.8, 26.4);
 
     public static final Pose shoot4Pose = new Pose(68, 79, Math.toRadians(140));
@@ -76,6 +79,7 @@ public class blue_auto extends OpMode {
             lastIntake,
             shoot4,
             park;
+
     /* preload lines */
     boolean shoot1Started = false;
     boolean intakeeCloseStarted = false;
@@ -169,7 +173,10 @@ public class blue_auto extends OpMode {
         follower = Constants.createFollower(hardwareMap);
         buildPaths();
         follower.setStartingPose(startPose);
-        // hi
+
+        // Initialize Turret Subsystem
+        turret.init(hardwareMap);
+
         beams = hardwareMap.get(DigitalChannel.class, "bb");
         // motors
         shooterL = hardwareMap.get(DcMotorEx.class, "shooterL"); // 6000 rpm
@@ -181,10 +188,8 @@ public class blue_auto extends OpMode {
         Servo hood1 = hardwareMap.get(Servo.class, "hoodL");
         Servo hood2 = hardwareMap.get(Servo.class, "hoodR");
         hood = new CombinedServo(hood1, hood2); // 1x axon mini
-        Servo turret1 = (hardwareMap.get(Servo.class, "turret1")); // 1x axon max
-        Servo turret2 = (hardwareMap.get(Servo.class, "turret2")); // 1x axon max
         led = (hardwareMap.get(Servo.class, "led")); // 2x gobilda led lights RGB
-        turret = new CombinedServo(turret1, turret2); // 2x axon maxs
+
         // directions
         beams.setMode(DigitalChannel.Mode.INPUT);
         shooterR.setDirection(DcMotorEx.Direction.REVERSE);
@@ -196,6 +201,8 @@ public class blue_auto extends OpMode {
         hood.setPosition(0);
         led.setPosition(0.611);
         stopper.setPosition(stopperCpos = 0.5);
+        turretTpos = 0; // Default center
+
         // colors
         gamepad1.setLedColor(0, 255, 255, -1);
         gamepad2.setLedColor(0, 255, 0, -1);
@@ -205,12 +212,13 @@ public class blue_auto extends OpMode {
 
     public void autonomousPathUpdate() {
         switch (pathState) {
-            case 1:
+            case 1: // First Shooting Position
                 if (!shoot1Started) {
                     follower.setMaxPower(0.8);
                     shooterVelo = SHOOTING_FIRST_VELOCITY;
                     hoodCpos = HOOD_FIRST;
                     stopperCpos = STOPPER_CLOSED;
+                    turretTpos = 8; // Set turret angle to 10 degrees for first shoot
                     follower.followPath(shoot1, true);
                     shoot1Started = true;
                 }
@@ -229,26 +237,38 @@ public class blue_auto extends OpMode {
                     }
                 }
                 break;
-            case 2:
+
+            case 2: // First Intake Path
                 if (!intakeeCloseStarted) {
                     shooterVelo = 0;
                     hoodCpos = 0;
                     stopperCpos = STOPPER_CLOSED;
+                    intake.setPower(1); // Turn intake on while driving
                     follower.followPath(intakeClose, true);
                     intakeeCloseStarted = true;
                 }
                 if (!follower.isBusy() && intakeeCloseStarted) {
-                    intake.setPower(0);
-                    indexer.setPower(0);
-                    setPathState(3);
+                    // Dwell 300 ms at intake location to pull in balls
+                    if (!timerReset) {
+                        timer.reset();
+                        timerReset = true;
+                    }
+                    if (timer.milliseconds() >= 300) {
+                        timerReset = false;
+                        intake.setPower(0);
+                        indexer.setPower(0);
+                        setPathState(3);
+                    }
                 }
                 break;
-            case 3:
+
+            case 3: // Second Shooting Position
                 if (!shooting2Started) {
                     follower.setMaxPower(0.8);
                     shooterVelo = SHOOTING_SECOND_VELOCITY;
                     hoodCpos = HOOD_SECOND;
                     stopperCpos = STOPPER_CLOSED;
+                    turretTpos = -6;
                     follower.followPath(shooting2, true);
                     shooting2Started = true;
                 }
@@ -267,26 +287,38 @@ public class blue_auto extends OpMode {
                     }
                 }
                 break;
-            case 4:
+
+            case 4: // Second Intake Path
                 if (!intakeMidStarted) {
                     shooterVelo = 0;
                     hoodCpos = 0;
                     stopperCpos = STOPPER_CLOSED;
+                    intake.setPower(1); // Turn intake on while driving
                     follower.followPath(intakeMid, true);
                     intakeMidStarted = true;
                 }
                 if (!follower.isBusy() && intakeMidStarted) {
-                    intake.setPower(0);
-                    indexer.setPower(0);
-                    setPathState(5);
+                    // Dwell 300 ms at intake location to pull in balls
+                    if (!timerReset) {
+                        timer.reset();
+                        timerReset = true;
+                    }
+                    if (timer.milliseconds() >= 300) {
+                        timerReset = false;
+                        intake.setPower(0);
+                        indexer.setPower(0);
+                        setPathState(5);
+                    }
                 }
                 break;
-            case 5:
+
+            case 5: // Third Shooting Position
                 if (!shoot3Started) {
                     follower.setMaxPower(0.8);
                     shooterVelo = SHOOTING_SECOND_VELOCITY;
                     hoodCpos = HOOD_SECOND;
                     stopperCpos = STOPPER_CLOSED;
+                    turretTpos = -6;
                     follower.followPath(shoot3, true);
                     shoot3Started = true;
                 }
@@ -305,26 +337,39 @@ public class blue_auto extends OpMode {
                     }
                 }
                 break;
-            case 6:
+
+            case 6: // Third/Last Intake Path
                 if (!lastIntakeStarted) {
                     shooterVelo = 0;
                     hoodCpos = 0;
                     stopperCpos = STOPPER_CLOSED;
+                    intake.setPower(1); // Turn intake on while driving
                     follower.followPath(lastIntake, true);
                     lastIntakeStarted = true;
                 }
-                if (!follower.isBusy() && lastIntakeStarted) {
-                    intake.setPower(0);
-                    indexer.setPower(0);
-                    setPathState(7);
+                // Check if path is complete OR timed out at 3 seconds
+                if ((!follower.isBusy() || pathTimer.getElapsedTimeSeconds() >= 3.0) && lastIntakeStarted) {
+                    // Dwell 300 ms at intake location to pull in balls
+                    if (!timerReset) {
+                        timer.reset();
+                        timerReset = true;
+                    }
+                    if (timer.milliseconds() >= 300) {
+                        timerReset = false;
+                        intake.setPower(0);
+                        indexer.setPower(0);
+                        setPathState(7);
+                    }
                 }
                 break;
-            case 7:
+
+            case 7: // Fourth Shooting Position
                 if (!shoot4Started) {
                     follower.setMaxPower(0.8);
                     shooterVelo = SHOOTING_SECOND_VELOCITY;
                     hoodCpos = HOOD_SECOND;
                     stopperCpos = STOPPER_CLOSED;
+                    turretTpos = -6;
                     follower.followPath(shoot4, true);
                     shoot4Started = true;
                 }
@@ -343,13 +388,15 @@ public class blue_auto extends OpMode {
                     }
                 }
                 break;
-            case 8:
+
+            case 8: // Park
                 if (!parkStarted) {
                     intake.setPower(0);
                     indexer.setPower(0);
                     shooterVelo = 0;
                     hoodCpos = 0;
                     stopperCpos = STOPPER_CLOSED;
+                    turretTpos = 0; // Return turret to center upon park
                     follower.followPath(park, true);
                     parkStarted = true;
                 }
@@ -357,56 +404,41 @@ public class blue_auto extends OpMode {
                     setPathState(-1);
                 }
                 break;
-
         }
     }
 
-    public void INTAKE() {
-        
-    }
+    public void INTAKE() {}
+    public void OUTTAKE() {}
+    public void RESET_INTAKE() {}
+    public void FEED() {}
+    public void RESET_SHOOTER_TURRET() {}
 
-    public void OUTTAKE() {
-        
-    }
-    public void RESET_INTAKE() {
-        
-    }
-    public void FEED() {
-        
-    }
-    public void RESET_SHOOTER_TURRET() {
-        
-    }
-
-    /**
-     * These change the states of the paths and actions. It will also reset the timers of the individual switches
-     **/
     public void setPathState(int pState) {
         pathState = pState;
         pathTimer.resetTimer();
     }
 
-    /**
-     * This is the main loop of the OpMode, it will run repeatedly after clicking "Play".
-     **/
     @Override
     public void loop() {
-        // These loop the movements of the robot, these must be called continuously in order to work
         follower.update();
         follower.setMaxPower(1);
         autonomousPathUpdate();
-        // servos
+
+        // Update servos and subsystems
         stopper.setPosition(stopperCpos);
         hood.setPosition(hoodCpos);
         led.setPosition(ledCpos);
+        turret.setTargetAngle(turretTpos); // Update turret position continuous target
+
         // shooter code
         shooterR.setVelocity(shooterVelo); // leader
         shooterL.setVelocity(shooterVelo); // follower
-        follower.update();
+
         // telemetry
         telemetry.addLine("PHANTOM Team 14212!");
         telemetry.addData("stopper", stopper.getPosition());
         telemetry.addData("hood", hood.getPosition());
+        telemetry.addData("turret target (deg)", turret.getTargetAngle());
         telemetry.addData("indexer", indexer.getPower());
         telemetry.addData("intake", intake.getPower());
         telemetry.addData("shooter", shooterR.getVelocity());
@@ -418,27 +450,15 @@ public class blue_auto extends OpMode {
         telemetry.update();
     }
 
-    /**
-     * This method is called continuously after Init while waiting for "play".
-     **/
     @Override
-    public void init_loop() {
-    }
+    public void init_loop() {}
 
-    /**
-     * This method is called once at the start of the OpMode.
-     * It runs all the setup actions, including building paths and starting the path system
-     **/
     @Override
     public void start() {
         opmodeTimer.resetTimer();
         setPathState(1);
     }
 
-    /**
-     * We do not use this because everything should automatically disable
-     **/
     @Override
-    public void stop() {
-    }
+    public void stop() {}
 }
