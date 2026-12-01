@@ -75,11 +75,11 @@ public class Just_shut_up_and_drive extends LinearOpMode {
                 bButtonWasPressed = false;
             }
 
-            // --- INTAKE & PASSING LOGIC (LB and RB) ---
-            if (gamepad1.left_bumper) {
+            // --- INTAKE & PASSING LOGIC (RB and LB swapped) ---
+            if (gamepad1.right_bumper) {
                 intake.setPower(SYSTEM_POWER);
                 passing.setPower(SYSTEM_POWER);
-            } else if (gamepad1.right_bumper) {
+            } else if (gamepad1.left_bumper) {
                 intake.setPower(-SYSTEM_POWER);
                 passing.setPower(-SYSTEM_POWER);
             } else {
@@ -89,7 +89,7 @@ public class Just_shut_up_and_drive extends LinearOpMode {
 
             // --- DRIVE CODE ---
             double drive = -gamepad1.left_stick_y;
-            double strafe = gamepad1.left_stick_x;
+            double strafe = -gamepad1.left_stick_x; // Reversed side-to-side
             double turn = gamepad1.right_stick_x;
 
             // Calculate mecanum wheel powers
