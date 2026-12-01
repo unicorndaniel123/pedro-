@@ -9,17 +9,25 @@ import com.qualcomm.robotcore.hardware.Servo;
 public class Just_shut_up_and_drive extends LinearOpMode {
 
     // --- EASY TO CHANGE SERVO POSITIONS ---
-    // Change these numbers between 0.0 and 1.0 to adjust your ramp's physical range
     private final double UP_POSITION = 0.5;
     private final double DOWN_POSITION = 0.07;
 
+    // --- TURRET HOLDING POSITIONS ---
+    private final double LTUR_HOLD_POSITION = 0.5;
+    private final double RTUR_HOLD_POSITION = 0.5;
+
     // --- INTAKE & PASSING SPEED ---
-    // Change this between 0.0 and 1.0 if full speed is too fast
     private final double SYSTEM_POWER = 1.0;
+
+    // --- SHOOTER VARIABLES ---
+    private double shooterPower = 0.5; // Starting power (50%)
+    private final double POWER_STEP = 0.05; // How much power changes per D-Pad press (5%)
+    private boolean dpadUpWasPressed = false;
+    private boolean dpadDownWasPressed = false;
 
     @Override
     public void runOpMode() {
-        // Define and initialize drive motors matching your uppercase hardware configuration
+        // Define and initialize drive motors
         DcMotor lf = hardwareMap.get(DcMotor.class, "LF"); // Left Front
         DcMotor lr = hardwareMap.get(DcMotor.class, "LR"); // Left Rear
         DcMotor rf = hardwareMap.get(DcMotor.class, "RF"); // Right Front
@@ -29,13 +37,22 @@ public class Just_shut_up_and_drive extends LinearOpMode {
         DcMotor intake = hardwareMap.get(DcMotor.class, "Intake");
         DcMotor passing = hardwareMap.get(DcMotor.class, "Passing");
 
-        // Define and initialize the Ramp servo (plugged into Servo Hub 3, pin 2 / named "Ramp")
-        Servo ramp = hardwareMap.get(Servo.class, "Ramp");
+        // Define and initialize Shooter motors (sl = left, sr = right)
+        DcMotor sl = hardwareMap.get(DcMotor.class, "sl");
+        DcMotor sr = hardwareMap.get(DcMotor.class, "sr");
 
-        // Set initial servo position to UP when code initializes
+        // Define and initialize the Ramp servo and Turret servos
+        Servo ramp = hardwareMap.get(Servo.class, "Ramp");
+        Servo lTur = hardwareMap.get(Servo.class, "LTur");
+        Servo rTur = hardwareMap.get(Servo.class, "RTur");
+
+        // Set initial servo positions
         ramp.setPosition(UP_POSITION);
+        lTur.setPosition(LTUR_HOLD_POSITION);
+        rTur.setPosition(RTUR_HOLD_POSITION);
+
         boolean targetIsUp = true;
-        boolean bButtonWasPressed = false; // Used to prevent rapid toggling while holding B
+        boolean bButtonWasPressed = false;
 
         // Drive motor directions
         lf.setDirection(DcMotor.Direction.REVERSE);
@@ -43,15 +60,23 @@ public class Just_shut_up_and_drive extends LinearOpMode {
         rf.setDirection(DcMotor.Direction.FORWARD);
         rr.setDirection(DcMotor.Direction.FORWARD);
 
-        // Intake is inverted (REVERSE) to match the Passing direction
+        // Intake and Passing directions
         intake.setDirection(DcMotor.Direction.REVERSE);
         passing.setDirection(DcMotor.Direction.FORWARD);
 
-        // Set zero power behavior to BRAKE for better control
+        // Shooter directions (Both set to FORWARD)
+        sl.setDirection(DcMotor.Direction.FORWARD);
+        sr.setDirection(DcMotor.Direction.FORWARD);
+
+        // Set zero power behavior to BRAKE for drive motors
         lf.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         lr.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         rf.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         rr.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+
+        // Set shooter behavior to FLOAT
+        sl.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        sr.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
 
         telemetry.addData("Status", "Initialized");
         telemetry.update();
@@ -59,10 +84,14 @@ public class Just_shut_up_and_drive extends LinearOpMode {
         waitForStart();
 
         while (opModeIsActive()) {
+            // Keep turrets locked at their holding position every loop
+            lTur.setPosition(LTUR_HOLD_POSITION);
+            rTur.setPosition(RTUR_HOLD_POSITION);
+
             // --- SERVO TOGGLE LOGIC (B Button) ---
             if (gamepad1.b) {
                 if (!bButtonWasPressed) {
-                    targetIsUp = !targetIsUp; // Flip the state
+                    targetIsUp = !targetIsUp;
 
                     if (targetIsUp) {
                         ramp.setPosition(UP_POSITION);
@@ -75,7 +104,37 @@ public class Just_shut_up_and_drive extends LinearOpMode {
                 bButtonWasPressed = false;
             }
 
-            // --- INTAKE & PASSING LOGIC (RB and LB swapped) ---
+            // --- SHOOTER POWER ADJUSTMENT (D-Pad Up / Down) ---
+            if (gamepad1.dpad_up) {
+                if (!dpadUpWasPressed) {
+                    shooterPower += POWER_STEP;
+                    if (shooterPower > 1.0) shooterPower = 1.0; // Cap at 100%
+                }
+                dpadUpWasPressed = true;
+            } else {
+                dpadUpWasPressed = false;
+            }
+
+            if (gamepad1.dpad_down) {
+                if (!dpadDownWasPressed) {
+                    shooterPower -= POWER_STEP;
+                    if (shooterPower < 0.0) shooterPower = 0.0; // Floor at 0%
+                }
+                dpadDownWasPressed = true;
+            } else {
+                dpadDownWasPressed = false;
+            }
+
+            // --- SHOOTER CONTROL (X Button to Fire/Spin Up) ---
+            if (gamepad1.x) {
+                sl.setPower(shooterPower);
+                sr.setPower(shooterPower);
+            } else {
+                sl.setPower(0.0);
+                sr.setPower(0.0);
+            }
+
+            // --- INTAKE & PASSING LOGIC (RB and LB) ---
             if (gamepad1.right_bumper) {
                 intake.setPower(SYSTEM_POWER);
                 passing.setPower(SYSTEM_POWER);
@@ -89,16 +148,14 @@ public class Just_shut_up_and_drive extends LinearOpMode {
 
             // --- DRIVE CODE ---
             double drive = -gamepad1.left_stick_y;
-            double strafe = -gamepad1.left_stick_x; // Reversed side-to-side
+            double strafe = -gamepad1.left_stick_x;
             double turn = gamepad1.right_stick_x;
 
-            // Calculate mecanum wheel powers
             double frontLeftPower  = drive + strafe + turn;
             double backLeftPower   = drive - strafe + turn;
             double frontRightPower = drive - strafe - turn;
             double backRightPower  = drive + strafe - turn;
 
-            // Normalize values so no power exceeds 1.0 while maintaining proportions
             double max = Math.max(1.0, Math.max(
                     Math.max(Math.abs(frontLeftPower), Math.abs(backLeftPower)),
                     Math.max(Math.abs(frontRightPower), Math.abs(backRightPower))
@@ -109,14 +166,15 @@ public class Just_shut_up_and_drive extends LinearOpMode {
             frontRightPower /= max;
             backRightPower  /= max;
 
-            // Send calculated power to wheels
             lf.setPower(frontLeftPower);
             lr.setPower(backLeftPower);
             rf.setPower(frontRightPower);
             rr.setPower(backRightPower);
 
-            // Send telemetry data to Driver Station
+            // --- TELEMETRY ---
             telemetry.addData("Ramp State", targetIsUp ? "UP" : "DOWN");
+            telemetry.addData("Shooter Power Setting", "%.0f%% (%.2f)", shooterPower * 100, shooterPower);
+            telemetry.addData("Shooter Status", gamepad1.x ? "FIRING" : "OFF");
             telemetry.addData("Intake/Passing", "Intake (%.2f), Passing (%.2f)",
                     intake.getPower(), passing.getPower());
             telemetry.addData("Motors", "LF (%.2f), LR (%.2f), RF (%.2f), RR (%.2f)",
